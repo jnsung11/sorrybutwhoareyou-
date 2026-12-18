@@ -260,18 +260,54 @@ function fitStage(){
 fitStage();
 window.onresize = fitStage;
 
+// 싸이보그지만 괜찮아 OST (조영욱)
+// opening: 춤추는 싸이보그 / main: 신세계 정신병원 / slow: 싸이보그의 탄생 / ending: 순대송
+// mp3 파일이 있으면 mp3로 재생하고, 불러오지 못하면 유튜브로 재생한다.
 const SONGS = {
         opening: "VxEO871bUU8",
         main:    "iurpqcZLXiU",
         slow:    "gyvdrSWwwYQ",
         ending:  "tjWHHyHdbbE"
 };
-// 싸이보그지만 괜찮아 OST (조영욱)
-// opening: 춤추는 싸이보그 / main: 신세계 정신병원 / slow: 싸이보그의 탄생 / ending: 순대송
+const FILES = {
+        opening: "dancing cyboge.mp3",
+        main:    "newworld.mp3",
+        slow:    "borning of syboge.mp3",
+        ending:  "sundeasong.mp3"
+};
 const players = {};
 const ready = {};
+const audios = {};
+const audioOk = {};
 let wantSong = "";
 let muted = false;
+
+for (const name in FILES){
+        const a = new Audio();
+        a.loop = true;
+        a.preload = "auto";
+        a.addEventListener("canplay", function(){
+                if (audioOk[name]) return;
+                audioOk[name] = true;
+                if (wantSong === name && !muted) playSong(name, false);
+        });
+        a.addEventListener("error", function(){
+                audioOk[name] = false;
+                if (wantSong === name && !muted) playSong(name, false);
+        });
+        a.src = FILES[name];
+        audios[name] = a;
+}
+function fadeAudio(a, to, ms){
+        const from = a.volume;
+        let step = 0;
+        const n = 12;
+        const t = setInterval(function(){
+                step++;
+                a.volume = Math.max(0, Math.min(1, from + (to - from) * step / n));
+                if (step >= n) clearInterval(t);
+        }, ms / n);
+}
 
 function onYouTubeIframeAPIReady(){
         for (const name in SONGS){
@@ -290,10 +326,10 @@ function makePlayer(name){
                 events: {
                         onReady: function(){
                                 ready[name] = true;
-                                if (wantSong === name && !muted) playSong(name, false);
+                                if (wantSong === name && !muted && !audioOk[name]) playSong(name, false);
                         },
                         onStateChange: function(e){
-                                if (e.data === 0 && wantSong === name && !muted){
+                                if (e.data === 0 && wantSong === name && !muted && !audioOk[name]){
                                         e.target.seekTo(0);
                                         e.target.playVideo();
                                 }
@@ -301,11 +337,32 @@ function makePlayer(name){
                 }
         });
 }
+function ytPause(name){
+        const p = players[name];
+        if (!p || !ready[name]) return;
+        try { p.pauseVideo(); } catch (e) {}
+}
 function playSong(name, fromStart){
+        // 1순위: mp3
+        if (audioOk[name]){
+                ytPause(name);
+                const a = audios[name];
+                if (fromStart) a.currentTime = 0;
+                else if (!a.paused) return;          // 이미 재생 중이면 그대로 둔다
+                a.volume = 0;
+                const pr = a.play();
+                if (pr && pr.catch) pr.catch(function(){});
+                fadeAudio(a, 1, 600);
+                return;
+        }
+        // mp3를 아직 확인 중이면 기다린다 (canplay/error 때 다시 호출됨)
+        if (audioOk[name] === undefined) return;
+        // 2순위: 유튜브
         const p = players[name];
         if (!p || !ready[name]) return;
         try {
                 if (fromStart) p.seekTo(0);
+                else if (p.getPlayerState() === 1) return;
                 p.setVolume(0);
                 p.playVideo();
                 fadeVolume(p, 0, 100, 600);
@@ -321,9 +378,8 @@ function fadeVolume(p, from, to, ms){
         }, ms / n);
 }
 function pauseSong(name){
-        const p = players[name];
-        if (!p || !ready[name]) return;
-        try { p.pauseVideo(); } catch (e) {}
+        if (audios[name]) audios[name].pause();
+        ytPause(name);
 }
 function bgm(name, fromStart){
         wantSong = name;
@@ -337,12 +393,28 @@ function bgmStop(){
         muted = true;
         for (const k in SONGS) pauseSong(k);
 }
-document.addEventListener("click", function(){
-        if (wantSong && !muted && players[wantSong] && ready[wantSong]){
+// 브라우저가 자동재생을 막았을 때: 페이지에서 처음 클릭·터치·키 입력하는 순간 바로 재생
+function kickAudio(){
+        if (!wantSong || muted) return;
+        if (audioOk[wantSong]){
+                const a = audios[wantSong];
+                if (a.paused){
+                        const pr = a.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                }
+                if (a.volume < 0.05) fadeAudio(a, 1, 600);
+                return;
+        }
+        const p = players[wantSong];
+        if (p && ready[wantSong]){
                 try {
-                        if (players[wantSong].getPlayerState() !== 1) players[wantSong].playVideo();
+                        if (p.getPlayerState() !== 1) p.playVideo();
+                        if (p.getVolume() < 5) fadeVolume(p, 0, 100, 600);
                 } catch (e) {}
         }
+}
+["pointerdown", "keydown", "touchstart", "click"].forEach(function(ev){
+        document.addEventListener(ev, kickAudio, true);
 });
 
 const NPC_LIST = [
@@ -547,6 +619,8 @@ let slowMode = false;
 let timer4 = null;
 let opened = false;
 
+bgm("opening", true);
+
 doorHit.onmouseenter = function(){ if (!opened) p1.classList.add("hot"); };
 doorHit.onmouseleave = function(){ p1.classList.remove("hot"); };
 
@@ -555,7 +629,7 @@ p1.onclick = function(){
         opened = true;
         p1.classList.remove("hot");
         p1.classList.add("open");
-        bgm("opening", true);
+        bgm("opening", false);
         setTimeout(function(){ p1wall.classList.add("zoom"); }, 1500);
         setTimeout(function(){ p1.style.display = "none"; step = "intro"; }, 3800);
         setTimeout(function(){ room.classList.remove("down"); gIntro.classList.add("on"); }, 4000);
